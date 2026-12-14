@@ -3,6 +3,7 @@
   "name": "__MSG_extName__",
   "version": "1.0.0",
   "default_locale": "en",
+  "minimum_chrome_version": "95",
   "description": "__MSG_extDescription__",
   "permissions": [
     "activeTab",

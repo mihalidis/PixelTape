@@ -44,7 +44,6 @@ function applyI18n() {
 let activeFormat  = 'hex';
 let lastColor     = null;
 let colorHistory  = [];
-let rulerActive   = false;
 
 // ─── DOM refs ─────────────────────────────────────────────────────────────────
 const rulerBtn    = document.getElementById('rulerBtn');
@@ -132,7 +131,7 @@ rulerBtn.addEventListener('click', async () => {
   await sendToContent({ action: 'startRuler' });
   setRulerActiveState(true);
   // Popup'ı hemen kapat — kullanıcı sayfayla etkileşebilsin, crosshair görünsün.
-  // Ölçüm bitince background.js chrome.action.openPopup() ile geri açar.
+  // Ölçüm sonucu sayfada gösterilir; ESC ile çıkınca background.js popup'ı geri açar.
   window.close();
 });
 
@@ -162,7 +161,7 @@ document.addEventListener('click', (e) => {
   chrome.storage.local.set({ activeFormat });
 
   if (lastColor) {
-    copyToClipboard(formatColorValue(lastColor, activeFormat), null, null);
+    copyToClipboard(formatColorValue(lastColor, activeFormat));
     showToast();
   }
 });
@@ -174,8 +173,9 @@ historyList.addEventListener('click', (e) => {
   const hex = sw.getAttribute('data-hex');
   const color = colorHistory.find((c) => c.hex === hex);
   if (!color) return;
-  copyToClipboard(formatColorValue(color, activeFormat), null, null);
-  showToast(t('copiedX', hex));
+  const value = formatColorValue(color, activeFormat);
+  copyToClipboard(value);
+  showToast(t('copiedX', value));
 });
 
 // ─── Language switch ─────────────────────────────────────────────────────────
@@ -203,7 +203,6 @@ function setActiveFormatUI(fmt) {
 }
 
 function setRulerActiveState(active) {
-  rulerActive = active;
   rulerBtn.classList.toggle('active', active);
   activeHint.style.display = active ? 'flex' : 'none';
   hintText.textContent = t('hintStart');
@@ -231,23 +230,8 @@ function renderHistory() {
   });
 }
 
-function formatColorValue(colorData, fmt) {
-  switch (fmt) {
-    case 'rgb':  return `rgb(${colorData.rgb})`;
-    case 'hsl':  return `hsl(${colorData.hsl})`;
-    case 'rgba': return `rgba(${colorData.rgba})`;
-    default:     return colorData.hex;
-  }
-}
-
-function copyToClipboard(text, btnEl, feedback) {
-  navigator.clipboard.writeText(text).then(() => {
-    if (btnEl && feedback) {
-      const original = btnEl.textContent;
-      btnEl.textContent = feedback;
-      setTimeout(() => { btnEl.textContent = original; }, 1500);
-    }
-  }).catch(() => {});
+function copyToClipboard(text) {
+  navigator.clipboard.writeText(text).catch(() => {});
 }
 
 function showToast(msg) {
@@ -264,7 +248,7 @@ async function ensureContentScript() {
     try {
       await chrome.tabs.sendMessage(tab.id, { action: 'ping' });
     } catch {
-      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['color-format.js', 'content.js'] });
       await chrome.scripting.insertCSS({ target: { tabId: tab.id }, files: ['content.css'] });
     }
     return true;

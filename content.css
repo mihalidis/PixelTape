@@ -42,23 +42,6 @@
   content: '📐 ';
 }
 
-/* Color picker cursor tooltip */
-#pt-color-tooltip {
-  position: fixed;
-  display: none;
-  pointer-events: none;
-  z-index: 2147483647;
-  transform: translate(16px, 16px);
-}
-
-#pt-color-tooltip .pt-swatch {
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  border: 3px solid white;
-  box-shadow: 0 4px 16px rgba(0,0,0,0.3);
-}
-
 /* Escape hint */
 #pt-esc-hint {
   position: fixed;

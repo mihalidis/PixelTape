@@ -8,14 +8,16 @@ if (window.__pixelTapeInjected) {
 
   // ─── State ──────────────────────────────────────────────────────────────────
   let mode        = null; // 'ruler' | 'picker' | null
-  let startPoint  = null; // { x, y } for ruler
+  let startPoint  = null; // { x, y } ruler başlangıcı — sayfa koordinatı (scroll dahil)
+  let lastMouse   = null; // { x, y } son imleç konumu — viewport koordinatı
   let overlayEl   = null;
   let selectionEl = null;
   let tooltipEl   = null;
   let escHintEl   = null;
   let startMarkerEl = null;
-  let colorTooltipEl = null;
-  let liveWriteAt   = 0; // throttle için son storage yazma zamanı
+  let hintTimer   = null;
+
+  const ESC_HINT = 'Press ESC to cancel';
 
   // ─── Message listener ────────────────────────────────────────────────────────
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -103,36 +105,41 @@ if (window.__pixelTapeInjected) {
     tooltipEl      = createElement('pt-tooltip');
     escHintEl      = createElement('pt-esc-hint');
     startMarkerEl  = createElement('pt-start-marker');
-    escHintEl.textContent = 'Press ESC to cancel';
+    escHintEl.textContent = ESC_HINT;
     escHintEl.style.display = 'block';
   }
 
   function removeOverlayElements() {
     ['pt-overlay', 'pt-selection', 'pt-tooltip', 'pt-esc-hint',
-     'pt-start-marker', 'pt-color-tooltip'].forEach(id => {
+     'pt-start-marker'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.remove();
     });
-    overlayEl = selectionEl = tooltipEl = escHintEl = startMarkerEl = colorTooltipEl = null;
+    overlayEl = selectionEl = tooltipEl = escHintEl = startMarkerEl = null;
   }
 
   // ─── RULER ───────────────────────────────────────────────────────────────────
   // Akış:
   //  1. startRuler → overlay + crosshair; startPoint = null
   //  2. 1. click   → startPoint set, marker göster, mousemove'da canlı kutu+tooltip
-  //  3. 2. click   → ölçümü clipboard'a yaz, selection/tooltip/marker temizle,
-  //                  startPoint = null (mod aktif kalır, tekrar 1. click beklenir)
+  //  3. 2. click   → ölçümü clipboard'a yaz, sayfada "✓ kopyalandı" göster,
+  //                  selection/tooltip/marker temizle, startPoint = null
+  //                  (mod aktif kalır, tekrar 1. click beklenir)
   //  4. ESC        → stopAll, popup'ı geri aç
+  // Başlangıç noktası sayfa koordinatında tutulur; iki click arasında
+  // scroll yapılırsa ölçüm doğru kalır, marker/kutu scroll'da yeniden çizilir.
   function startRuler() {
     stopAll();
     mode = 'ruler';
     startPoint = null;
+    lastMouse = null;
     createOverlayElements();
     resetRulerVisuals();
 
     overlayEl.addEventListener('click',     onRulerClick);
     overlayEl.addEventListener('mousemove', onRulerMove);
-    document.addEventListener('keydown',    onEscape);
+    window.addEventListener('scroll',       onRulerScroll, true);
+    document.addEventListener('keydown',    onEscape, true);
   }
 
   // Canlı kutuyu, tooltip'i ve başlangıç noktası işaretini gizle
@@ -147,39 +154,56 @@ if (window.__pixelTapeInjected) {
   }
 
   function onRulerClick(e) {
-    const x = e.clientX;
-    const y = e.clientY;
+    const x = e.clientX + window.scrollX;
+    const y = e.clientY + window.scrollY;
 
     if (!startPoint) {
       // 1. click — başlangıç noktasını set et
       startPoint = { x, y };
-      startMarkerEl.style.left    = x + 'px';
-      startMarkerEl.style.top     = y + 'px';
-      startMarkerEl.style.display = 'block';
+      lastMouse = null;
+      drawRuler();
       return;
     }
 
     // 2. click — ölçümü bitir, clipboard'a yaz, görselleri temizle
     const w = Math.abs(x - startPoint.x);
     const h = Math.abs(y - startPoint.y);
-    writeClipboard(`w: ${w}px - h: ${h}px`);
+    const text = `w: ${w}px - h: ${h}px`;
+    writeClipboard(text);
+    flashHint(`✓ ${text}`);
 
     // Ruler modunda kal — başlangıç noktasını sıfırla, kullanıcı tekrar başlasın
     startPoint = null;
+    lastMouse = null;
     resetRulerVisuals();
   }
 
   function onRulerMove(e) {
-    const x = e.clientX;
-    const y = e.clientY;
+    lastMouse = { x: e.clientX, y: e.clientY };
+    if (startPoint) drawRuler();
+  }
 
-    if (!startPoint) return;
+  function onRulerScroll() {
+    if (startPoint) drawRuler();
+  }
+
+  // Marker'ı ve (imleç hareket ettiyse) canlı kutu + tooltip'i viewport'a göre çiz
+  function drawRuler() {
+    const sx = startPoint.x - window.scrollX;
+    const sy = startPoint.y - window.scrollY;
+
+    startMarkerEl.style.left    = sx + 'px';
+    startMarkerEl.style.top     = sy + 'px';
+    startMarkerEl.style.display = 'block';
+
+    if (!lastMouse) return;
+    const { x, y } = lastMouse;
 
     // Canlı seçim dikdörtgenini çiz
-    const left   = Math.min(x, startPoint.x);
-    const top    = Math.min(y, startPoint.y);
-    const width  = Math.abs(x - startPoint.x);
-    const height = Math.abs(y - startPoint.y);
+    const left   = Math.min(x, sx);
+    const top    = Math.min(y, sy);
+    const width  = Math.abs(x - sx);
+    const height = Math.abs(y - sy);
 
     selectionEl.style.display = 'block';
     selectionEl.style.left    = left + 'px';
@@ -233,76 +257,45 @@ if (window.__pixelTapeInjected) {
           mode = null;
         });
     } else {
-      // Fallback: manual canvas-based picker
-      startCanvasPicker();
+      // manifest minimum_chrome_version 95 olduğundan buraya düşülmemeli.
+      mode = null;
     }
-  }
-
-  // Canvas fallback for older Chrome versions
-  function startCanvasPicker() {
-    createOverlayElements();
-
-    colorTooltipEl = createElement('pt-color-tooltip');
-    colorTooltipEl.innerHTML = '<div class="pt-swatch"></div>';
-
-    overlayEl.style.cursor = 'crosshair';
-    overlayEl.addEventListener('mousemove', onPickerMove);
-    overlayEl.addEventListener('click',     onPickerClick);
-    document.addEventListener('keydown',    onEscape);
-  }
-
-  function getColorAtPoint(x, y) {
-    // Hide overlay temporarily to capture page color
-    overlayEl.style.display = 'none';
-    const canvas  = document.createElement('canvas');
-    canvas.width  = 1;
-    canvas.height = 1;
-    const ctx = canvas.getContext('2d');
-
-    // Use html2canvas-like approach: just get computed bg color
-    // For a real pixel-accurate fallback, we use a screenshot approach
-    // Since EyeDropper is available in all modern Chrome, this is just a safety net
-    overlayEl.style.display = 'block';
-
-    // Return a placeholder — in practice EyeDropper API covers us
-    return '#000000';
-  }
-
-  function onPickerMove(e) {
-    if (!colorTooltipEl) return;
-    colorTooltipEl.style.display = 'block';
-    colorTooltipEl.style.left = e.clientX + 'px';
-    colorTooltipEl.style.top  = e.clientY + 'px';
-  }
-
-  function onPickerClick(e) {
-    const hex = getColorAtPoint(e.clientX, e.clientY);
-    const colorData = hexToAllFormats(hex);
-    sendColorResult(colorData);
-    stopAll();
   }
 
   // ─── STOP ────────────────────────────────────────────────────────────────────
   function stopAll() {
     mode = null;
     startPoint = null;
+    lastMouse = null;
+    clearTimeout(hintTimer);
 
     if (overlayEl) {
       overlayEl.removeEventListener('click',     onRulerClick);
       overlayEl.removeEventListener('mousemove', onRulerMove);
-      overlayEl.removeEventListener('mousemove', onPickerMove);
-      overlayEl.removeEventListener('click',     onPickerClick);
     }
 
-    document.removeEventListener('keydown', onEscape);
+    window.removeEventListener('scroll', onRulerScroll, true);
+    document.removeEventListener('keydown', onEscape, true);
     removeOverlayElements();
   }
 
   function onEscape(e) {
     if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
       stopAll();
       chrome.runtime.sendMessage({ action: 'rulerCancelled' });
     }
+  }
+
+  // ESC ipucu alanında kısa süreli mesaj göster, sonra eski metne dön
+  function flashHint(text) {
+    if (!escHintEl) return;
+    escHintEl.textContent = text;
+    clearTimeout(hintTimer);
+    hintTimer = setTimeout(() => {
+      if (escHintEl) escHintEl.textContent = ESC_HINT;
+    }, 1500);
   }
 
   // ─── Color conversion ─────────────────────────────────────────────────────────
@@ -340,7 +333,7 @@ if (window.__pixelTapeInjected) {
       if (h < 0) h += 360;
     }
 
-    const hsl = `${h}°, ${Math.round(s * 100)}%, ${Math.round(l * 100)}%`;
+    const hsl = `${h}, ${Math.round(s * 100)}%, ${Math.round(l * 100)}%`;
 
     return {
       hex:  cleanHex.toUpperCase(),
@@ -372,20 +365,7 @@ if (window.__pixelTapeInjected) {
     ta.remove();
   }
 
-  function formatColorValue(colorData, fmt) {
-    switch (fmt) {
-      case 'rgb':  return `rgb(${colorData.rgb})`;
-      case 'hsl':  return `hsl(${colorData.hsl})`;
-      case 'rgba': return `rgba(${colorData.rgba})`;
-      default:     return colorData.hex;
-    }
-  }
-
   // ─── Messaging ───────────────────────────────────────────────────────────────
-  function sendMeasurementResult(w, h) {
-    chrome.runtime.sendMessage({ action: 'measurementResult', w, h });
-  }
-
   function sendColorResult(colorData) {
     chrome.runtime.sendMessage({ action: 'colorResult', color: colorData });
   }

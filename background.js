@@ -4,11 +4,6 @@
 // Storage tek kaynak. Sonuç geldiğinde popup'ı tekrar aç, renk geçmişini tut.
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  if (message.action === 'measurementResult') {
-    tryOpenPopup();
-    chrome.storage.local.set({ pendingToast: true, liveMeasurement: null });
-  }
-
   if (message.action === 'colorResult') {
     tryOpenPopup();
     chrome.storage.local.set({ lastColor: message.color, pendingToast: true });
@@ -16,7 +11,6 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   if (message.action === 'rulerCancelled') {
     tryOpenPopup();
-    chrome.storage.local.set({ liveMeasurement: null });
   }
 
   sendResponse({});
