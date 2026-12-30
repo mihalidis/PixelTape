@@ -1,12 +1,11 @@
 'use strict';
 
 // PixelTape background service worker
-// Storage tek kaynak. Sonuç geldiğinde popup'ı tekrar aç, renk geçmişini tut.
+// Sonuç geldiğinde popup'ı tekrar aç. Storage'a content.js yazar.
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message.action === 'colorResult') {
     tryOpenPopup();
-    chrome.storage.local.set({ lastColor: message.color, pendingToast: true });
   }
 
   if (message.action === 'rulerCancelled') {

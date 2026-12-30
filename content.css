@@ -1,5 +1,22 @@
 /* PixelTape content styles — injected into page */
 
+/* Top layer kapsayıcısı — popover varsayılan stillerini sıfırlar */
+#pt-root {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+  pointer-events: none;
+}
+
 #pt-overlay {
   position: fixed;
   inset: 0;

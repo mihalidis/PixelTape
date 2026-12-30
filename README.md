@@ -7,7 +7,7 @@
 **Measure · Pick Colors · Outline**
 A minimal, privacy-first Chrome extension built for frontend developers and QA testers.
 
-![Version](https://img.shields.io/badge/version-1.0.0-b39ddb?style=flat-square)
+![Version](https://img.shields.io/badge/version-1.0.1-b39ddb?style=flat-square)
 ![Manifest](https://img.shields.io/badge/manifest-v3-f48fb1?style=flat-square)
 ![Privacy](https://img.shields.io/badge/privacy-100%25-4caf96?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-9575cd?style=flat-square)
@@ -45,7 +45,7 @@ One click draws a 1px outline around **every element** on the page. Each tag typ
 
 - 🎯 **Auto-copy format** — Pre-select your preferred format (HEX / RGB / HSL / RGBA)
 - 💾 **Saved Colors** — Every picked color is stored as a round swatch; click to re-copy (max 18)
-- 🌍 **Bilingual** — Turkish and English (defaults to TR, your choice is persisted)
+- 🌍 **Bilingual** — Turkish and English (defaults to EN, your choice is persisted)
 - 🔒 **100% private** — No data collected, no network requests, everything lives in local `chrome.storage.local`
 - ⚡ **Manifest V3** — Modern service worker architecture
 - 📦 **Zero dependencies** — Vanilla JS, CSS, Chrome APIs — no external libraries
@@ -111,10 +111,14 @@ pixeltape/
 ├── popup.html           # Extension popup UI
 ├── popup.css            # Design system styles
 ├── popup.js             # Popup logic + i18n + state
+├── color-format.js      # Color formatting shared by popup and content script
 ├── content.js           # Injected ruler/picker/outline logic
 ├── content.css          # Overlay, tooltip, and marker styles
 ├── background.js        # Service worker — popup open, message relay
+├── _locales/            # EN / TR messages
+├── fonts/               # Nunito, DM Mono
 ├── icons/               # 16 / 48 / 128 px extension icons
+├── LICENSE
 └── README.md
 ```
 
@@ -137,13 +141,13 @@ PixelTape **collects no data** and makes no external requests.
 - **Manifest V3** Chrome Extension
 - **Vanilla JavaScript** (no frameworks, no libraries)
 - **Chrome APIs** — `storage`, `scripting`, `tabs`, `action`, `clipboardWrite`
-- **Native EyeDropper API** (Chrome 95+)
+- **Native EyeDropper API** (Chrome 95+, HTTPS or localhost only)
 
 ---
 
 ## 📜 License
 
-MIT © PixelTape
+[MIT](LICENSE) © PixelTape
 
 ---
 

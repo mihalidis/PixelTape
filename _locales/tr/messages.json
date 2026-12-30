@@ -22,6 +22,15 @@
   "hintStart": {
     "message": "Başlangıç noktası için sayfaya tıkla"
   },
+  "escHint": {
+    "message": "Çıkmak için ESC'ye bas"
+  },
+  "pickerNeedsHttps": {
+    "message": "Renk seçici yalnızca HTTPS sayfalarda çalışır"
+  },
+  "pageNotSupported": {
+    "message": "PixelTape bu sayfada çalışamaz"
+  },
   "autoCopyFormat": {
     "message": "Otomatik kopyalama formatı:"
   },

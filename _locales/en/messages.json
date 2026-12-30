@@ -22,6 +22,15 @@
   "hintStart": {
     "message": "Click on page to set start point"
   },
+  "escHint": {
+    "message": "Press ESC to cancel"
+  },
+  "pickerNeedsHttps": {
+    "message": "Color Picker only works on HTTPS pages"
+  },
+  "pageNotSupported": {
+    "message": "PixelTape can't run on this page"
+  },
   "autoCopyFormat": {
     "message": "Auto-copy format:"
   },

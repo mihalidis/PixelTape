@@ -69,7 +69,7 @@ async function loadState() {
     'lang',
   ]);
 
-  // Default TR — kullanıcı değiştirdiyse storage'dan oku
+  // Varsayılan EN — kullanıcı değiştirdiyse storage'dan oku
   lang = data.lang === 'tr' ? 'tr' : 'en';
   await loadMessages(lang);
   applyI18n();
@@ -128,7 +128,7 @@ rulerBtn.addEventListener('click', async () => {
   const injected = await ensureContentScript();
   if (!injected) return;
 
-  await sendToContent({ action: 'startRuler' });
+  await sendToContent({ action: 'startRuler', escHint: t('escHint') });
   setRulerActiveState(true);
   // Popup'ı hemen kapat — kullanıcı sayfayla etkileşebilsin, crosshair görünsün.
   // Ölçüm sonucu sayfada gösterilir; ESC ile çıkınca background.js popup'ı geri açar.
@@ -148,7 +148,8 @@ outlineBtn.addEventListener('click', async () => {
 pickerBtn.addEventListener('click', async () => {
   const injected = await ensureContentScript();
   if (!injected) return;
-  await sendToContent({ action: 'startPicker' });
+  const res = await sendToContent({ action: 'startPicker' });
+  if (res?.supported === false) showToast(t('pickerNeedsHttps'), 3000);
 });
 
 // ─── Format toggle (event delegation — empty ve result seti ortak) ─────────
@@ -190,7 +191,9 @@ document.addEventListener('click', (e) => {
 // ─── History clear ───────────────────────────────────────────────────────────
 clearHistoryBtn.addEventListener('click', () => {
   colorHistory = [];
+  lastColor = null;
   chrome.storage.local.set({ colorHistory: [] });
+  chrome.storage.local.remove('lastColor');
   renderHistory();
 });
 
@@ -234,11 +237,14 @@ function copyToClipboard(text) {
   navigator.clipboard.writeText(text).catch(() => {});
 }
 
-function showToast(msg) {
+let toastTimer = null;
+
+function showToast(msg, duration = 1500) {
   if (!globalToast) return;
   globalToast.textContent = msg || t('copied');
   globalToast.classList.add('show');
-  setTimeout(() => globalToast.classList.remove('show'), 1500);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => globalToast.classList.remove('show'), duration);
 }
 
 async function ensureContentScript() {
@@ -253,7 +259,9 @@ async function ensureContentScript() {
     }
     return true;
   } catch (err) {
-    console.error('PixelTape: could not inject content script', err);
+    // chrome://, Web Store gibi sayfalara script enjekte edilemez
+    console.warn('PixelTape: could not inject content script', err);
+    showToast(t('pageNotSupported'), 3000);
     return false;
   }
 }
@@ -273,7 +281,7 @@ async function getContentStatus() {
 async function sendToContent(message) {
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (tab?.id) await chrome.tabs.sendMessage(tab.id, message);
+    if (tab?.id) return await chrome.tabs.sendMessage(tab.id, message);
   } catch (err) {
     console.error('PixelTape: sendMessage failed', err);
   }

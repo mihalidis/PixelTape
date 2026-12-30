@@ -10,6 +10,7 @@ if (window.__pixelTapeInjected) {
   let mode        = null; // 'ruler' | 'picker' | null
   let startPoint  = null; // { x, y } ruler başlangıcı — sayfa koordinatı (scroll dahil)
   let lastMouse   = null; // { x, y } son imleç konumu — viewport koordinatı
+  let rootEl      = null;
   let overlayEl   = null;
   let selectionEl = null;
   let tooltipEl   = null;
@@ -17,7 +18,10 @@ if (window.__pixelTapeInjected) {
   let startMarkerEl = null;
   let hintTimer   = null;
 
-  const ESC_HINT = 'Press ESC to cancel';
+  // Popup, startRuler mesajıyla seçili dildeki metni gönderir
+  let escHintText = 'Press ESC to cancel';
+
+  const POINTER_EVENTS = ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick'];
 
   // ─── Message listener ────────────────────────────────────────────────────────
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -32,9 +36,18 @@ if (window.__pixelTapeInjected) {
       });
       return;
     }
-    if (message.action === 'startRuler') startRuler();
+    if (message.action === 'startRuler') {
+      if (message.escHint) escHintText = message.escHint;
+      startRuler();
+    }
     if (message.action === 'stopRuler')  stopAll();
-    if (message.action === 'startPicker') startPicker();
+    if (message.action === 'startPicker') {
+      // EyeDropper yalnızca güvenli bağlamda var (HTTPS / localhost)
+      const supported = 'EyeDropper' in window;
+      if (supported) startPicker();
+      sendResponse({ supported });
+      return;
+    }
     if (message.action === 'startOutline') startOutline();
     if (message.action === 'stopOutline')  stopOutline();
     sendResponse({});
@@ -74,6 +87,7 @@ if (window.__pixelTapeInjected) {
     th            { outline: 1px solid #a0357a !important; }
     td            { outline: 1px solid #f48fb1 !important; }
     iframe, object, embed { outline: 1px solid #00897b !important; }
+    #pt-root, #pt-overlay, #pt-selection, #pt-tooltip, #pt-esc-hint, #pt-start-marker { outline: none !important; }
   `;
 
   function startOutline() {
@@ -90,32 +104,47 @@ if (window.__pixelTapeInjected) {
   }
 
   // ─── DOM helpers ─────────────────────────────────────────────────────────────
-  function createElement(id, tag = 'div') {
+  function createElement(id, parent) {
     const existing = document.getElementById(id);
     if (existing) existing.remove();
-    const el = document.createElement(tag);
+    const el = document.createElement('div');
     el.id = id;
-    document.body.appendChild(el);
+    parent.appendChild(el);
     return el;
   }
 
+  // Açık modal <dialog> dışındaki her şey inert olur (tıklama almaz);
+  // bu yüzden varsa en son açık modalın içine, yoksa body'ye eklenir.
+  function getOverlayHost() {
+    const modals = [...document.querySelectorAll('dialog[open]')]
+      .filter((d) => d.matches(':modal'));
+    return modals.find((d) => d.contains(document.activeElement) &&
+                              !modals.some((o) => o !== d && d.contains(o)))
+      || modals.pop()
+      || document.body;
+  }
+
   function createOverlayElements() {
-    overlayEl      = createElement('pt-overlay');
-    selectionEl    = createElement('pt-selection');
-    tooltipEl      = createElement('pt-tooltip');
-    escHintEl      = createElement('pt-esc-hint');
-    startMarkerEl  = createElement('pt-start-marker');
-    escHintEl.textContent = ESC_HINT;
+    rootEl         = createElement('pt-root', getOverlayHost());
+    overlayEl      = createElement('pt-overlay', rootEl);
+    selectionEl    = createElement('pt-selection', rootEl);
+    escHintEl      = createElement('pt-esc-hint', rootEl);
+    startMarkerEl  = createElement('pt-start-marker', rootEl);
+    // En son: ESC ipucuyla çakışırsa tooltip üstte kalsın
+    tooltipEl      = createElement('pt-tooltip', rootEl);
+
+    // Popover top layer'da çizilir: <dialog>, tam ekran ve z-index'in üstünde (Chrome 114+)
+    if (rootEl.showPopover) {
+      rootEl.popover = 'manual';
+      rootEl.showPopover();
+    }
+    escHintEl.textContent = escHintText;
     escHintEl.style.display = 'block';
   }
 
   function removeOverlayElements() {
-    ['pt-overlay', 'pt-selection', 'pt-tooltip', 'pt-esc-hint',
-     'pt-start-marker'].forEach(id => {
-      const el = document.getElementById(id);
-      if (el) el.remove();
-    });
-    overlayEl = selectionEl = tooltipEl = escHintEl = startMarkerEl = null;
+    document.getElementById('pt-root')?.remove();
+    rootEl = overlayEl = selectionEl = tooltipEl = escHintEl = startMarkerEl = null;
   }
 
   // ─── RULER ───────────────────────────────────────────────────────────────────
@@ -136,10 +165,25 @@ if (window.__pixelTapeInjected) {
     createOverlayElements();
     resetRulerVisuals();
 
-    overlayEl.addEventListener('click',     onRulerClick);
-    overlayEl.addEventListener('mousemove', onRulerMove);
-    window.addEventListener('scroll',       onRulerScroll, true);
-    document.addEventListener('keydown',    onEscape, true);
+    // Odak bir iframe'deyse ESC bize ulaşmaz
+    if (document.activeElement?.tagName === 'IFRAME') document.activeElement.blur();
+
+    // window + capture: sayfanın "dışarı tıklandı" dinleyicilerinden önce çalışır,
+    // böylece ölçüm tıklaması açık modalı kapatmaz.
+    POINTER_EVENTS.forEach((type) => window.addEventListener(type, onRulerPointer, true));
+    window.addEventListener('mousemove', onRulerMove, true);
+    window.addEventListener('scroll',    onRulerScroll, true);
+    window.addEventListener('keydown',   onEscape, true);
+  }
+
+  // Ölçüm sırasında tıklamaları sayfaya ulaştırma
+  function onRulerPointer(e) {
+    // Script'in ya da klavyenin (Enter) tetiklediği click ölçüm değildir
+    if (!e.isTrusted || (e.type === 'click' && e.detail === 0)) return;
+    e.stopImmediatePropagation();
+    // Odağın modaldan çıkmasını engelle
+    if (e.type === 'mousedown' || e.type === 'click') e.preventDefault();
+    if (e.type === 'click') onRulerClick(e);
   }
 
   // Canlı kutuyu, tooltip'i ve başlangıç noktası işaretini gizle
@@ -214,8 +258,21 @@ if (window.__pixelTapeInjected) {
     // Tooltip: "w: 20px - h: 15px"
     tooltipEl.style.display = 'block';
     tooltipEl.textContent   = `w: ${width}px - h: ${height}px`;
-    tooltipEl.style.left    = (x + 16) + 'px';
-    tooltipEl.style.top     = (y + 16) + 'px';
+    tooltipEl.style.left = tooltipPos(x, x < sx, tooltipEl.offsetWidth,  rootEl.clientWidth)  + 'px';
+    tooltipEl.style.top  = tooltipPos(y, y < sy, tooltipEl.offsetHeight, rootEl.clientHeight) + 'px';
+  }
+
+  // Tek eksende tooltip konumu: imlecin gittiği tarafa koy, sığmazsa karşı
+  // tarafa geçir, o da olmazsa ekran kenarına yasla — hep görünür kalır.
+  function tooltipPos(cursor, towardStart, size, viewport) {
+    const GAP = 16, EDGE = 8;
+    const before = cursor - GAP - size;
+    const after  = cursor + GAP;
+    const max    = viewport - size - EDGE;
+    let pos = towardStart ? before : after;
+    if (pos < EDGE) pos = after;
+    else if (pos > max) pos = before;
+    return Math.max(EDGE, Math.min(pos, max));
   }
 
   // ─── COLOR PICKER ─────────────────────────────────────────────────────────────
@@ -223,43 +280,38 @@ if (window.__pixelTapeInjected) {
     stopAll();
     mode = 'picker';
 
-    // Use native EyeDropper API (Chrome 95+)
-    if ('EyeDropper' in window) {
-      const eyeDropper = new EyeDropper();
-      eyeDropper.open()
-        .then(async (result) => {
-          const hex = result.sRGBHex.toUpperCase();
-          const colorData = hexToAllFormats(hex);
-          // Aktif formatı storage'dan oku ve sayfa odaktayken clipboard'a yaz.
-          const { activeFormat = 'hex', colorHistory = [] } =
-            await chrome.storage.local.get(['activeFormat', 'colorHistory']);
-          writeClipboard(formatColorValue(colorData, activeFormat));
+    // Native EyeDropper API (destek kontrolü mesaj handler'ında)
+    const eyeDropper = new EyeDropper();
+    eyeDropper.open()
+      .then(async (result) => {
+        const hex = result.sRGBHex.toUpperCase();
+        const colorData = hexToAllFormats(hex);
+        // Aktif formatı storage'dan oku ve sayfa odaktayken clipboard'a yaz.
+        const { activeFormat = 'hex', colorHistory = [] } =
+          await chrome.storage.local.get(['activeFormat', 'colorHistory']);
+        writeClipboard(formatColorValue(colorData, activeFormat));
 
-          // Saved colors listesini burada güncelle — background'a bağımlı değiliz.
-          // Aynı hex varsa başa taşı, max 18 renk tut.
-          const history = (Array.isArray(colorHistory) ? colorHistory : [])
-            .filter((c) => c.hex !== colorData.hex);
-          history.unshift({ ...colorData, ts: Date.now() });
-          if (history.length > 18) history.length = 18;
+        // Saved colors listesini burada güncelle — background'a bağımlı değiliz.
+        // Aynı hex varsa başa taşı, max 18 renk tut.
+        const history = (Array.isArray(colorHistory) ? colorHistory : [])
+          .filter((c) => c.hex !== colorData.hex);
+        history.unshift({ ...colorData, ts: Date.now() });
+        if (history.length > 18) history.length = 18;
 
-          await chrome.storage.local.set({
-            lastColor: colorData,
-            colorHistory: history,
-            pendingToast: true,
-          });
-
-          sendColorResult(colorData);
-        })
-        .catch(() => {
-          // User cancelled — do nothing
-        })
-        .finally(() => {
-          mode = null;
+        await chrome.storage.local.set({
+          lastColor: colorData,
+          colorHistory: history,
+          pendingToast: true,
         });
-    } else {
-      // manifest minimum_chrome_version 95 olduğundan buraya düşülmemeli.
-      mode = null;
-    }
+
+        sendColorResult(colorData);
+      })
+      .catch(() => {
+        // User cancelled — do nothing
+      })
+      .finally(() => {
+        mode = null;
+      });
   }
 
   // ─── STOP ────────────────────────────────────────────────────────────────────
@@ -269,20 +321,17 @@ if (window.__pixelTapeInjected) {
     lastMouse = null;
     clearTimeout(hintTimer);
 
-    if (overlayEl) {
-      overlayEl.removeEventListener('click',     onRulerClick);
-      overlayEl.removeEventListener('mousemove', onRulerMove);
-    }
-
+    POINTER_EVENTS.forEach((type) => window.removeEventListener(type, onRulerPointer, true));
+    window.removeEventListener('mousemove', onRulerMove, true);
     window.removeEventListener('scroll', onRulerScroll, true);
-    document.removeEventListener('keydown', onEscape, true);
+    window.removeEventListener('keydown', onEscape, true);
     removeOverlayElements();
   }
 
   function onEscape(e) {
     if (e.key === 'Escape') {
       e.preventDefault();
-      e.stopPropagation();
+      e.stopImmediatePropagation();
       stopAll();
       chrome.runtime.sendMessage({ action: 'rulerCancelled' });
     }
@@ -294,7 +343,7 @@ if (window.__pixelTapeInjected) {
     escHintEl.textContent = text;
     clearTimeout(hintTimer);
     hintTimer = setTimeout(() => {
-      if (escHintEl) escHintEl.textContent = ESC_HINT;
+      if (escHintEl) escHintEl.textContent = escHintText;
     }, 1500);
   }
 
